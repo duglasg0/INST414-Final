@@ -20,6 +20,8 @@ Output files:
 
 import pandas as pd
 import numpy as np
+import matplotlib
+matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 import seaborn as sns
@@ -42,7 +44,8 @@ ANCHOR_COLORS = [GOLD, "#e8e8e8", "#cd7f32"]   # gold / silver / bronze
 # STEP 1 — LOAD & CLEAN DATA
 # =============================================================================
 
-df = pd.read_csv("2024_25_NBA_Player_Stats_Per_Game.csv")
+df = pd.read_csv(r'C:\Users\dugla\Downloads\2024_25_NBA_Player Stats_Per_Game.csv')
+
 
 # Keep combined-season row for traded players (labelled '2TM')
 duped = df[df.duplicated("Player", keep=False)]["Player"].unique()
@@ -76,17 +79,14 @@ print(f"\nAnchor players: {top3_players}")
 # =============================================================================
 # STEP 3 — COSINE SIMILARITY MATRIX
 # =============================================================================
-# L2 normalise the 10-feature matrix so cosine similarity = dot product.
-# StandardScaler is applied first (replicates Module3.ipynb approach).
 
 FEATURES = ["MP","FG%","3P%","FT%","TRB","AST","STL","BLK","TOV","PTS"]
 feature_matrix = df[FEATURES].fillna(0).values
 
-# StandardScale then L2-normalise (matching Module3 pipeline)
 scaled = StandardScaler().fit_transform(feature_matrix)
 X      = normalize(scaled, norm="l2")
 
-cos_sim    = cosine_similarity(X)          # shape: (385, 385)
+cos_sim    = cosine_similarity(X)
 cos_df     = pd.DataFrame(cos_sim,
                            index=df["Player"].values,
                            columns=df["Player"].values)
@@ -97,14 +97,12 @@ print(f"Diagonal check (all 1.0): {np.allclose(np.diag(cos_sim), 1.0)}")
 # =============================================================================
 # STEP 4 — FULL SIMILARITY HEATMAP (top 30 by composite score)
 # =============================================================================
-# 385×385 is unreadable; we show the 30 highest-scoring players so the
-# heatmap tiles remain legible — directly replicating the Module3 approach.
 
 top30 = df_sorted["Player"].head(30).tolist()
 heat_data = cos_df.loc[top30, top30]
 
 fig, ax = plt.subplots(figsize=(16, 14))
-mask = np.eye(len(top30), dtype=bool)   # mask diagonal (trivially 1.0)
+mask = np.eye(len(top30), dtype=bool)
 sns.heatmap(heat_data,
             annot=True, fmt=".2f",
             cmap="coolwarm",
@@ -150,7 +148,7 @@ def get_top_similar(anchor_player, top_n=10):
     return result
 
 
-def plot_similarity_bar(result, anchor_player, anchor_color, save_path):
+def plot_similarity_bar(result, anchor_player, anchor_color, save_path, xlim=None):
     """Dark-themed horizontal bar chart of cosine similarity scores."""
     fig, ax = plt.subplots(figsize=(11, 6), facecolor=BG)
     ax.set_facecolor(PANEL)
@@ -161,9 +159,10 @@ def plot_similarity_bar(result, anchor_player, anchor_color, save_path):
                    result["similarity"][::-1],
                    color=anchor_color, edgecolor="none", height=0.65, alpha=0.85)
     for bar, sim_val in zip(bars, result["similarity"][::-1]):
-        ax.text(bar.get_width() + 0.00005,
+        ax.text(bar.get_width() + 0.00008,
                 bar.get_y() + bar.get_height() / 2,
-                f"{sim_val:.5f}", va="center", color=TEXT, fontsize=9)
+                f"{sim_val:.5f}", va="center", ha="left",
+                color=TEXT, fontsize=9, fontweight="bold")
 
     ax.set_title(f"Top 10 Players Most Similar to  {anchor_player}  (2024-25)",
                  color=GOLD, fontsize=13, fontweight="bold", pad=14)
@@ -171,8 +170,7 @@ def plot_similarity_bar(result, anchor_player, anchor_color, save_path):
     ax.tick_params(colors=TEXT, labelsize=10)
     ax.xaxis.grid(True, color="#2a2a4a", linewidth=0.6)
     ax.set_axisbelow(True)
-    lo = max(result["similarity"].min() - 0.002, 0.85)
-    ax.set_xlim(lo, 1.001)
+    ax.set_xlim(*xlim)
     ax.set_facecolor(PANEL)
     plt.tight_layout()
     plt.savefig(save_path, dpi=150, bbox_inches="tight", facecolor=BG)
@@ -180,17 +178,27 @@ def plot_similarity_bar(result, anchor_player, anchor_color, save_path):
     print(f"  Saved → {save_path}")
 
 
+# Pre-compute all results first so we can derive a single global x-axis range
 all_results = {}
+for player in top3_players:
+    all_results[player] = get_top_similar(player, top_n=10)
+
+global_lo = min(r["similarity"].min() for r in all_results.values()) - 0.002
+global_hi = max(r["similarity"].max() for r in all_results.values())
+global_padding = max((global_hi - global_lo) * 0.35, 0.0005)
+GLOBAL_XLIM = (global_lo, global_hi + global_padding)
+print(f"\nGlobal x-axis: {GLOBAL_XLIM[0]:.5f} → {GLOBAL_XLIM[1]:.5f}")
+
 for player, color in zip(top3_players, ANCHOR_COLORS):
     print(f"\n{'='*60}")
     print(f"  MOST SIMILAR TO: {player.upper()}")
     print(f"{'='*60}")
-    result = get_top_similar(player, top_n=10)
-    all_results[player] = result
+    result = all_results[player]
     print(result.to_string())
     safe_name = player.replace(" ", "_").replace("'", "").replace("č","c").replace("ć","c")
     plot_similarity_bar(result, player, color,
-                        f"nba_similarity_{safe_name}.png")
+                        f"nba_similarity_{safe_name}.png",
+                        xlim=GLOBAL_XLIM)
 
 # =============================================================================
 # STEP 6 — COMBINED 3-PANEL CHART
@@ -210,17 +218,17 @@ for ax, player, color in zip(axes, top3_players, ANCHOR_COLORS):
                    result["similarity"][::-1],
                    color=color, edgecolor="none", height=0.65, alpha=0.85)
     for bar, sim_val in zip(bars, result["similarity"][::-1]):
-        ax.text(bar.get_width() + 0.00005,
+        ax.text(bar.get_width() + 0.00008,
                 bar.get_y() + bar.get_height() / 2,
-                f"{sim_val:.4f}", va="center", color=TEXT, fontsize=7.5)
+                f"{sim_val:.4f}", va="center", ha="left",
+                color=TEXT, fontsize=7.5, fontweight="bold")
 
     ax.set_title(player, color=color, fontsize=11, fontweight="bold", pad=10)
     ax.set_xlabel("Cosine Similarity", color=SUBTEXT, fontsize=9)
     ax.tick_params(colors=TEXT, labelsize=8)
     ax.xaxis.grid(True, color="#2a2a4a", linewidth=0.5)
     ax.set_axisbelow(True)
-    lo = max(result["similarity"].min() - 0.002, 0.85)
-    ax.set_xlim(lo, 1.001)
+    ax.set_xlim(*GLOBAL_XLIM)
 
 plt.tight_layout()
 plt.savefig("nba_similarity_combined.png", dpi=150, bbox_inches="tight", facecolor=BG)
